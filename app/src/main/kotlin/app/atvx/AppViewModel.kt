@@ -26,6 +26,7 @@ import app.atvx.data.SavedDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -247,12 +248,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             (1..254).forEach { i ->
                 if (i == own) return@forEach
                 val host = "$prefix.$i"
-                kotlinx.coroutines.launch(Dispatchers.IO) {
+                launch(Dispatchers.IO) {
                     val open = runCatching {
                         java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(host, 5555), 350) }
                     }.isSuccess
                     if (open) {
-                        viewModelScope.launch {
+                        withContext(Dispatchers.Main) {
                             if (discovered.none { it.host == host && it.port == 5555 }) {
                                 discovered = discovered + DiscoveredDevice(host = host, port = 5555, name = host)
                             }
@@ -494,15 +495,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun swipeRel(nx1: Float, ny1: Float, nx2: Float, ny2: Float) {
+        swipeBy((nx2 - nx1) * screenWidth, (ny2 - ny1) * screenHeight)
+    }
+
+    fun swipeBy(dxPx: Float, dyPx: Float) {
         viewModelScope.launch {
-            runCatching {
-                io {
-                    adb.swipe(
-                        (nx1 * screenWidth).toInt(), (ny1 * screenHeight).toInt(),
-                        (nx2 * screenWidth).toInt(), (ny2 * screenHeight).toInt(),
-                    )
-                }
-            }.onFailure { message(it.message ?: "Помилка") }
+            val w = screenWidth.coerceAtLeast(1)
+            val h = screenHeight.coerceAtLeast(1)
+            val cx = w / 2; val cy = h / 2
+            val ex = (cx + (dxPx * 2.5f).toInt()).coerceIn(0, w - 1)
+            val ey = (cy + (dyPx * 2.5f).toInt()).coerceIn(0, h - 1)
+            runCatching { io { adb.swipe(cx, cy, ex, ey, 220) } }
+                .onFailure { message(it.message ?: "Помилка") }
         }
     }
 
