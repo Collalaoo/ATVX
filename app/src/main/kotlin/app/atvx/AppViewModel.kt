@@ -594,7 +594,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Helpers / lifecycle
     // ===========================================================
 
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private fun message(text: String) {
         _events.tryEmit(text)
