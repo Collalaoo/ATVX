@@ -134,36 +134,38 @@ class AdbManager(private val context: Context) {
 
     private fun resolveLabels(pkgs: List<String>): Map<String, Pair<String, String>> {
         if (pkgs.isEmpty()) return emptyMap()
-        // One shell round trip: print label+version per package. Fast enough for ~200 apps.
-        val script = buildString {
-            append("for p in ")
-            append(pkgs.joinToString(" ") { q(it) })
-            append("; do echo \"__PKG__:\$p\"; dumpsys package \"\$p\" | grep -m1 -e versionName= -e 'application-label:' -e 'application-label-uk:' -e 'application-label-ru:' -e 'application-label-en:'; done")
-        }
-        val out = shell(script)
+        val want = pkgs.toHashSet()
+        // One dump gives all packages; parse only requested ones.
+        val out = shell("dumpsys package packages 2>/dev/null")
         val map = mutableMapOf<String, Pair<String, String>>()
         var cur: String? = null
         var label = ""
         var ver = ""
-        fun commit() { val p = cur ?: return; if (p.isNotEmpty()) map[p] = label to ver }
+        fun commit() {
+            val p = cur ?: return
+            if (p in want) {
+                val nice = label.trim().takeIf { it.isNotEmpty() && it != "null" } ?: p.substringAfterLast('.')
+                map[p] = nice to ver
+            }
+        }
         out.lineSequence().forEach { raw ->
             val line = raw.trim()
+            val pkg = when {
+                line.startsWith("Package [") -> line.substringAfter("Package [").substringBefore("]").trim()
+                line.startsWith("Package {") -> line.substringAfter("Package {").substringBefore("}").substringAfterLast(' ').trim()
+                else -> null
+            }
+            if (pkg != null) { commit(); cur = pkg; label = ""; ver = ""; return@forEach }
+            if (cur == null) return@forEach
             when {
-                line.startsWith("__PKG__:") -> {
-                    commit(); cur = line.removePrefix("__PKG__:").trim(); label = ""; ver = ""
-                }
-                line.startsWith("versionName=") && ver.isEmpty() -> ver = line.removePrefix("versionName=").trim()
-                line.contains("application-label:") && label.isEmpty() ->
-                    label = line.substringAfter("application-label:").trim()
-                line.contains("application-label-uk:") && label.isEmpty() ->
-                    label = line.substringAfter("application-label-uk:").trim()
-                line.contains("application-label-ru:") && label.isEmpty() ->
-                    label = line.substringAfter("application-label-ru:").trim()
-                line.contains("application-label-en:") && label.isEmpty() ->
-                    label = line.substringAfter("application-label-en:").trim()
+                line.startsWith("versionName=") && ver.isEmpty() -> ver = line.removePrefix("versionName=").substringBefore(' ').trim()
+                line.startsWith("nonLocalizedLabel=") && label.isEmpty() -> label = line.substringAfter('=').trim().trim('\'').trim('"')
+                line.startsWith("application-label") && line.contains(':') && label.isEmpty() -> label = line.substringAfter(':').trim().trim('\'').trim('"')
             }
         }
         commit()
+        // Fallback for anything still unresolved.
+        pkgs.forEach { p -> if (p !in map) map[p] = p.substringAfterLast('.') to "" }
         return map
     }
 
@@ -221,15 +223,44 @@ class AdbManager(private val context: Context) {
 
     fun listDir(path: String): List<FileEntry> {
         val base = path.trimEnd('/').ifEmpty { "/" }
-        val out = shell("ls -laL ${q(base)} 2>/dev/null || ls -la ${q(base)}")
-        val re = Regex("^([bcdlps-][rwxstST-]{9})\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(.{10,16})\\s+(.*)$")
-        val simple = Regex("^([bcdlps-][rwxstST-]{9})\\s+\\d+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+\\s+\\S+\\s+\\S+)\\s+(.*)$")
+        val out = shell("ls -la ${q(base)} 2>&1")
+        val rich = parseLs(out, base)
+        if (rich.isNotEmpty()) return rich
+        // Fallback: name-only listing (works on any toybox/busybox). ponytail: loses size/date.
+        val plain = shell("ls -1Ap ${q(base)} 2>&1")
+        val items = plain.lineSequence()
+            .map { it.trimEnd() }
+            .filter { it.isNotEmpty() && !it.startsWith("total ") && !it.startsWith("ls:") && it != "./" && it != "../" }
+            .map { raw ->
+                val isDir = raw.endsWith("/")
+                val name = raw.removeSuffix("/").removeSuffix("@").removeSuffix("*")
+                FileEntry(
+                    name = name,
+                    path = if (base == "/") "/$name" else "$base/$name",
+                    isDir = isDir,
+                    size = 0L,
+                    perms = "",
+                    modified = "",
+                )
+            }
+            .sortedWith(compareByDescending<FileEntry> { it.isDir }.thenBy { it.name.lowercase() })
+            .toList()
+        if (items.isEmpty()) {
+            val err = (out + "\n" + plain).lineSequence()
+                .firstOrNull { it.contains("Permission denied", true) || it.contains("No such file", true) || it.contains("not found", true) || it.contains("inaccessible", true) }
+            if (err != null) throw IOException(err.trim())
+        }
+        return items
+    }
+
+    private fun parseLs(out: String, base: String): List<FileEntry> {
+        // Matches both "MMM DD HH:MM" and "YYYY-MM-DD HH:MM" toybox formats.
+        val re = Regex("^([bcdlps-][rwxstST-]{9})\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+((?:\\d{4}-\\d{2}-\\d{2}|[A-Za-z]{3}\\s+\\d{1,2})\\s+\\S+)\\s+(.*)$")
         return out.lineSequence()
             .map { it.trimEnd() }
             .filter { it.isNotEmpty() && !it.startsWith("total ") && !it.startsWith("ls:") }
             .mapNotNull { line ->
-                val m = simple.find(line) ?: re.find(line)
-                if (m == null) return@mapNotNull null
+                val m = re.find(line) ?: return@mapNotNull null
                 var name = m.groupValues[4].trim()
                 if (name == "." || name == "..") return@mapNotNull null
                 if (name.contains(" -> ")) name = name.substringBefore(" -> ").trim()

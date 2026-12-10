@@ -118,6 +118,13 @@ fun FilesScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
                 actionLabel = "Повторити",
                 onAction = { vm.openDir(vm.filesPath) },
             )
+            vm.files.isEmpty() && !vm.filesLoading -> StateMessage(
+                icon = Icons.Filled.Folder,
+                title = "Порожня тека",
+                subtitle = vm.filesPath,
+                actionLabel = "Оновити",
+                onAction = { vm.openDir(vm.filesPath) },
+            )
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 8.dp),

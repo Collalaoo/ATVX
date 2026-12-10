@@ -158,7 +158,7 @@ fun RemoteScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
 
         SectionTitle("Тачпад")
         Text(
-            "Проведіть пальцем — рух курсора. Короткий дотик — OK.",
+            "Свайп — рух. Тап — OK. Кнопки нижче дублюють, якщо жест не спрацьовує.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -168,6 +168,14 @@ fun RemoteScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             onTap = { vm.sendKey(Key.CENTER) },
             modifier = Modifier.fillMaxWidth().height(220.dp),
         )
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RemoteButton(Icons.Filled.KeyboardArrowLeft, "Вліво") { vm.sendKey(Key.LEFT) }
+            RemoteButton(Icons.Filled.KeyboardArrowUp, "Вгору") { vm.sendKey(Key.UP) }
+            FilledIconButton(onClick = { vm.sendKey(Key.CENTER) }, modifier = Modifier.size(60.dp)) { Text("OK") }
+            RemoteButton(Icons.Filled.KeyboardArrowDown, "Вниз") { vm.sendKey(Key.DOWN) }
+            RemoteButton(Icons.Filled.KeyboardArrowRight, "Вправо") { vm.sendKey(Key.RIGHT) }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -185,19 +193,25 @@ private fun Touchpad(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var total by remember { mutableStateOf(Offset.Zero) }
+    // Touchpad: drag = swipe on TV (scaled to screen), tap = OK.
     Box(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.extraLarge)
             .pointerInput(Unit) {
+                detectTapGestures(onTap = { onTap() })
+            }
+            .pointerInput(Unit) {
+                var total = Offset.Zero
+                var moved = false
                 detectDragGestures(
-                    onDragStart = { total = Offset.Zero },
-                    onDrag = { change, amount -> change.consume(); total += amount },
-                    onDragEnd = {
-                        val dx = total.x; val dy = total.y
-                        if (kotlin.math.abs(dx) < 18f && kotlin.math.abs(dy) < 18f) onTap() else onSwipe(dx, dy)
+                    onDragStart = { total = Offset.Zero; moved = false },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        total += amount
+                        moved = moved || kotlin.math.abs(total.x) > 24f || kotlin.math.abs(total.y) > 24f
                     },
-                    onDragCancel = { total = Offset.Zero },
+                    onDragEnd = { if (moved) onSwipe(total.x, total.y) },
+                    onDragCancel = { total = Offset.Zero; moved = false },
                 )
             },
         contentAlignment = Alignment.Center,
