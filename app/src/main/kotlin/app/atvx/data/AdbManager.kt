@@ -207,6 +207,7 @@ class AdbManager(private val context: Context) {
                 )
             }
             .sortedWith(compareByDescending<FileEntry> { it.isDir }.thenBy { it.name.lowercase() })
+            .toList()
     }
 
     fun mkdir(parent: String, name: String): String =
