@@ -43,7 +43,9 @@ data class DeviceStats(
 
 data class AppEntry(
     val packageName: String,
+    val label: String = "",
     val isSystem: Boolean,
+    val versionName: String = "",
 )
 
 data class AppPermission(

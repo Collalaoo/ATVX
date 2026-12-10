@@ -107,29 +107,64 @@ class AdbManager(private val context: Context) {
     // ---------- apps ----------
 
     fun listApps(filter: String): List<AppEntry> {
-        val userPackages = shell("pm list packages -3")
-            .lineSequence()
-            .filter { it.startsWith("package:") }
-            .map { it.removePrefix("package:").trim() }
-            .filter { it.isNotEmpty() }
-            .toSet()
-        val allPackages = shell("pm list packages")
-            .lineSequence()
-            .filter { it.startsWith("package:") }
-            .map { it.removePrefix("package:").trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
+        val user = shell("pm list packages -3").pkgSet()
+        val all = when (filter) {
+            "user" -> user.toList()
+            "system" -> shell("pm list packages -s").pkgSet().toList()
+            else -> shell("pm list packages").pkgSet().toList()
+        }
+        val labels = runCatching { resolveLabels(all) }.getOrDefault(emptyMap())
+        return all.map { pkg ->
+            val info = labels[pkg]
+            AppEntry(
+                packageName = pkg,
+                label = info?.first?.ifBlank { pkg.substringAfterLast('.') } ?: pkg.substringAfterLast('.'),
+                isSystem = pkg !in user,
+                versionName = info?.second ?: "",
+            )
+        }.sortedBy { it.label.lowercase() }
+    }
 
-        return allPackages
-            .map { AppEntry(it, isSystem = it !in userPackages) }
-            .let {
-                when (filter) {
-                    "user" -> it.filterNot { a -> a.isSystem }
-                    "system" -> it.filter { a -> a.isSystem }
-                    else -> it
+    private fun String.pkgSet(): Set<String> = lineSequence()
+        .map { it.trim() }
+        .filter { it.startsWith("package:") }
+        .map { it.removePrefix("package:").trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+    private fun resolveLabels(pkgs: List<String>): Map<String, Pair<String, String>> {
+        if (pkgs.isEmpty()) return emptyMap()
+        // One shell round trip: print label+version per package. Fast enough for ~200 apps.
+        val script = buildString {
+            append("for p in ")
+            append(pkgs.joinToString(" ") { q(it) })
+            append("; do echo \"__PKG__:\$p\"; dumpsys package \"\$p\" | grep -m1 -e versionName= -e 'application-label:' -e 'application-label-uk:' -e 'application-label-ru:' -e 'application-label-en:'; done")
+        }
+        val out = shell(script)
+        val map = mutableMapOf<String, Pair<String, String>>()
+        var cur: String? = null
+        var label = ""
+        var ver = ""
+        fun commit() { val p = cur ?: return; if (p.isNotEmpty()) map[p] = label to ver }
+        out.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            when {
+                line.startsWith("__PKG__:") -> {
+                    commit(); cur = line.removePrefix("__PKG__:").trim(); label = ""; ver = ""
                 }
+                line.startsWith("versionName=") && ver.isEmpty() -> ver = line.removePrefix("versionName=").trim()
+                line.contains("application-label:") && label.isEmpty() ->
+                    label = line.substringAfter("application-label:").trim()
+                line.contains("application-label-uk:") && label.isEmpty() ->
+                    label = line.substringAfter("application-label-uk:").trim()
+                line.contains("application-label-ru:") && label.isEmpty() ->
+                    label = line.substringAfter("application-label-ru:").trim()
+                line.contains("application-label-en:") && label.isEmpty() ->
+                    label = line.substringAfter("application-label-en:").trim()
             }
-            .sortedBy { it.packageName }
+        }
+        commit()
+        return map
     }
 
     fun appPath(pkg: String): String {
@@ -186,16 +221,18 @@ class AdbManager(private val context: Context) {
 
     fun listDir(path: String): List<FileEntry> {
         val base = path.trimEnd('/').ifEmpty { "/" }
-        val out = shell("ls -la ${q(base)}")
-        val re = Regex("^([dl-][rwxstST-]{9})\\s+\\d+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+)\\s+(\\S+)\\s+(.*)$")
+        val out = shell("ls -laL ${q(base)} 2>/dev/null || ls -la ${q(base)}")
+        val re = Regex("^([bcdlps-][rwxstST-]{9})\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(.{10,16})\\s+(.*)$")
+        val simple = Regex("^([bcdlps-][rwxstST-]{9})\\s+\\d+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+\\s+\\S+\\s+\\S+)\\s+(.*)$")
         return out.lineSequence()
-            .drop(1)
+            .map { it.trimEnd() }
+            .filter { it.isNotEmpty() && !it.startsWith("total ") && !it.startsWith("ls:") }
             .mapNotNull { line ->
-                val m = re.find(line) ?: return@mapNotNull null
-                var name = m.groupValues[5]
+                val m = simple.find(line) ?: re.find(line)
+                if (m == null) return@mapNotNull null
+                var name = m.groupValues[4].trim()
                 if (name == "." || name == "..") return@mapNotNull null
-                val isLink = m.groupValues[1].startsWith("l")
-                if (name.contains(" -> ")) name = name.substringBefore(" -> ")
+                if (name.contains(" -> ")) name = name.substringBefore(" -> ").trim()
                 val isDir = m.groupValues[1].startsWith("d")
                 FileEntry(
                     name = name,
@@ -203,7 +240,7 @@ class AdbManager(private val context: Context) {
                     isDir = isDir,
                     size = m.groupValues[2].toLongOrNull() ?: 0L,
                     perms = m.groupValues[1],
-                    modified = "${m.groupValues[3]} ${m.groupValues[4]}",
+                    modified = m.groupValues[3].trim(),
                 )
             }
             .sortedWith(compareByDescending<FileEntry> { it.isDir }.thenBy { it.name.lowercase() })

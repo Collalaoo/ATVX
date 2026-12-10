@@ -149,21 +149,24 @@ fun RemoteScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
         ) {
             RemoteButton(Icons.Filled.SkipPrevious, "Попередній") { vm.sendKey(Key.PREV) }
             RemoteButton(Icons.Filled.FastRewind, "Перемотати назад") { vm.sendKey(Key.REW) }
+            FilledIconButton(onClick = { vm.sendKey(Key.PLAY_PAUSE) }, modifier = Modifier.size(60.dp)) {
+                Text("⏯", style = MaterialTheme.typography.titleMedium)
+            }
             RemoteButton(Icons.Filled.FastForward, "Перемотати вперед") { vm.sendKey(Key.FF) }
             RemoteButton(Icons.Filled.SkipNext, "Наступний") { vm.sendKey(Key.NEXT) }
         }
 
         SectionTitle("Тачпад")
         Text(
-            "Проведіть пальцем, щоб керувати курсором. Торкніться — OK.",
+            "Проведіть пальцем — рух курсора. Короткий дотик — OK.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
         Touchpad(
-            onSwipe = { x1, y1, x2, y2 -> vm.swipeRel(x1, y1, x2, y2) },
+            onSwipe = { dx, dy -> vm.swipeBy(dx, dy) },
             onTap = { vm.sendKey(Key.CENTER) },
-            modifier = Modifier.fillMaxWidth().height(200.dp),
+            modifier = Modifier.fillMaxWidth().height(220.dp),
         )
         Spacer(Modifier.height(24.dp))
     }
@@ -178,43 +181,27 @@ private fun RemoteButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 
 @Composable
 private fun Touchpad(
-    onSwipe: (Float, Float, Float, Float) -> Unit,
+    onSwipe: (Float, Float) -> Unit,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var total by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.extraLarge)
             .pointerInput(Unit) {
-                val w = size.width.toFloat().coerceAtLeast(1f)
-                val h = size.height.toFloat().coerceAtLeast(1f)
-                var start = Offset.Zero
-                var total = Offset.Zero
                 detectDragGestures(
-                    onDragStart = { start = it; total = Offset.Zero },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        total += amount
-                    },
+                    onDragStart = { total = Offset.Zero },
+                    onDrag = { change, amount -> change.consume(); total += amount },
                     onDragEnd = {
-                        onSwipe(
-                            (start.x / w).coerceIn(0f, 1f),
-                            (start.y / h).coerceIn(0f, 1f),
-                            ((start.x + total.x) / w).coerceIn(0f, 1f),
-                            ((start.y + total.y) / h).coerceIn(0f, 1f),
-                        )
+                        val dx = total.x; val dy = total.y
+                        if (kotlin.math.abs(dx) < 18f && kotlin.math.abs(dy) < 18f) onTap() else onSwipe(dx, dy)
                     },
+                    onDragCancel = { total = Offset.Zero },
                 )
-            }
-            .pointerInput(Unit) {
-                detectTapGestures { onTap() }
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            "TAP / SWIPE",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("TOUCHPAD", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

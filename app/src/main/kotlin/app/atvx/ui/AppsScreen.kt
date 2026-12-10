@@ -60,8 +60,9 @@ fun AppsScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
     var confirm by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val filtered = remember(vm.apps, query) {
-        if (query.isBlank()) vm.apps
-        else vm.apps.filter { it.packageName.contains(query, ignoreCase = true) }
+        val q = query.trim()
+        if (q.isBlank()) vm.apps
+        else vm.apps.filter { it.packageName.contains(q, true) || it.label.contains(q, true) }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -166,30 +167,31 @@ private fun AppRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val letter = app.label.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
         Box(
-            modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+            modifier = Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.Filled.Apps,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(22.dp),
-            )
+            Text(letter, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                app.packageName,
+                app.label.ifBlank { app.packageName.substringAfterLast('.') },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (app.isSystem) "Системний" else "Користувацький",
+                buildString {
+                    append(app.packageName)
+                    if (app.versionName.isNotBlank()) append("  •  ${app.versionName}")
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Box {

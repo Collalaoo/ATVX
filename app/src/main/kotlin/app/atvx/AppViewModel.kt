@@ -217,14 +217,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (discovering) return
         discovered = emptyList()
         discovering = true
+        // mDNS (works when the TV advertises _adb._tcp.)
         val types = listOf("_adb._tcp.", "_adb-tls-connect._tcp.")
         types.forEach { type ->
             val listener = buildDiscoveryListener()
             listeners.add(listener)
             runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }
-                .onFailure {
-                    runCatching { nsd.stopServiceDiscovery(listener) }
-                }
+        }
+        // Subnet scan fallback: probe TCP 5555 on the local /24.
+        viewModelScope.launch {
+            runCatching { scanSubnet() }
+            // keep "discovering" on for a moment so UI shows progress, then stop mDNS
+            kotlinx.coroutines.delay(6000)
+            stopDiscovery()
         }
     }
 
@@ -234,17 +239,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         discovering = false
     }
 
+    private suspend fun scanSubnet() = io {
+        val local = localIpv4() ?: return@io
+        val prefix = local.substringBeforeLast('.')
+        val own = local.substringAfterLast('.').toIntOrNull() ?: -1
+        kotlinx.coroutines.coroutineScope {
+            (1..254).forEach { i ->
+                if (i == own) return@forEach
+                val host = "$prefix.$i"
+                kotlinx.coroutines.launch(Dispatchers.IO) {
+                    val open = runCatching {
+                        java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(host, 5555), 350) }
+                    }.isSuccess
+                    if (open) {
+                        viewModelScope.launch {
+                            if (discovered.none { it.host == host && it.port == 5555 }) {
+                                discovered = discovered + DiscoveredDevice(host = host, port = 5555, name = host)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun localIpv4(): String? {
+        val wm = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+        val ip = wm?.connectionInfo?.ipAddress ?: 0
+        if (ip != 0) {
+            return listOf(ip and 0xff, (ip shr 8) and 0xff, (ip shr 16) and 0xff, (ip shr 24) and 0xff).joinToString(".")
+        }
+        return runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
+                .firstOrNull { !it.isLoopbackAddress && it is java.net.Inet4Address }?.hostAddress
+        }.getOrNull()
+    }
+
     private fun buildDiscoveryListener(): NsdManager.DiscoveryListener =
         object : NsdManager.DiscoveryListener {
             override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
             override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
-            override fun onDiscoveryStarted(serviceType: String?) {
-                viewModelScope.launch { discovering = true }
-            }
-
+            override fun onDiscoveryStarted(serviceType: String?) { viewModelScope.launch { discovering = true } }
             override fun onDiscoveryStopped(serviceType: String?) {}
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
-
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 runCatching {
                     nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
@@ -253,11 +290,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             val host = info.host?.hostAddress ?: return
                             viewModelScope.launch {
                                 if (discovered.none { it.host == host && it.port == info.port }) {
-                                    discovered = discovered + DiscoveredDevice(
-                                        host = host,
-                                        port = info.port,
-                                        name = info.serviceName ?: host,
-                                    )
+                                    discovered = discovered + DiscoveredDevice(host = host, port = info.port, name = info.serviceName ?: host)
                                 }
                             }
                         }
