@@ -29,7 +29,7 @@ jobs:
             SDKMANAGER=$(ls -1 "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37" "platform-tools"
+          "$SDKMANAGER" "platforms;android-36" "platform-tools"
 
       - name: Gradle 9.6.1
         uses: gradle/actions/setup-gradle@v4

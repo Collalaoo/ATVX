@@ -30,7 +30,7 @@ gradle :app:assembleDebug      # or: gradle wrapper && ./gradlew :app:assembleDe
 
 The APK lands in `app/build/outputs/apk/debug/`.
 
-CI (`.github/workflows/build.yml`) builds the debug APK on every push to `main` with Gradle 9.6.1, JDK 17, `compileSdk 37`, and uploads it as the `atvx-debug-apk` artifact.
+CI (`.github/workflows/build.yml`) builds the debug APK on every push to `main` with Gradle 9.6.1, JDK 17, `compileSdk 36`, and uploads it as the `atvx-debug-apk` artifact.
 
 ## Toolchain
 
@@ -40,7 +40,7 @@ CI (`.github/workflows/build.yml`) builds the debug APK on every push to `main` 
 | Compose compiler plugin | 2.4.20 |
 | Compose BOM | 2026.12.00 |
 | Gradle | 9.6.1 |
-| compileSdk / targetSdk | 37 |
+| compileSdk / targetSdk | 36 |
 | minSdk | 26 |
 | ADB client | [dadb](https://github.com/mobile-dev-inc/dadb) 2.0.0 |
 
